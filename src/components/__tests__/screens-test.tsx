@@ -16,15 +16,21 @@ const render = (ui: React.ReactElement) =>
 
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
+let mockParams: Record<string, string> = {};
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: mockPush, replace: mockReplace, back: jest.fn() }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace, back: jest.fn(), canGoBack: () => false }),
+  useLocalSearchParams: () => mockParams,
 }));
+
+// 生成棋盘要试多次，第一次加载模块也慢一些
+jest.setTimeout(20000);
 jest.mock('@react-native-async-storage/async-storage', () =>
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
 
 beforeEach(() => {
+  mockParams = {};
   mockPush.mockClear();
   mockReplace.mockClear();
   useGameStore.getState().resetGame();
@@ -77,16 +83,20 @@ describe('HomeScreen', () => {
 const DIR = { horizontal: '横', vertical: '纵' } as const;
 
 describe('HomeScreen · 变位模式', () => {
-  it('变位模式显示当前时态，按设置出题，题目带例句', async () => {
+  it('变位模式：有"按动词学"入口；"按时态练"只出选中的一个时态，题目带例句', async () => {
     await render(<HomeScreen />);
     await fireEvent.press(screen.getByText('变位'));
     expect(screen.getByText('不规则动词')).toBeTruthy();
-    expect(screen.getByLabelText('修改要练的时态')).toBeTruthy();
+
+    await fireEvent.press(screen.getByLabelText(/^按动词学/));
+    expect(mockPush).toHaveBeenCalledWith('/verbs');
+
+    await fireEvent.press(screen.getByText('简单过去时'));
     await fireEvent.press(screen.getByLabelText(/^开始，A1 -AR 动词/));
     const puzzle = useGameStore.getState().currentPuzzle!;
     expect(puzzle.words.length).toBeGreaterThanOrEqual(3);
     for (const w of puzzle.words) {
-      expect(w.id.startsWith('c:')).toBe(true);
+      expect(w.id).toMatch(/^c:[a-zñ]+:indefinido:\d$/);
       expect(w.wordData.exampleSentence).toBeTruthy();
     }
   });

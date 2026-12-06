@@ -115,6 +115,8 @@ export const HomeScreen: React.FC = () => {
   const [difficulty, setDifficulty] = useState<Difficulty>("medium");
   const [helpOpen, setHelpOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // "按时态练"：只练一个时态
+  const [practiceTense, setPracticeTense] = useState<Tense | null>(null);
   const { tenses, vosotros, load: loadSettings } = useSettingsStore();
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -129,21 +131,28 @@ export const HomeScreen: React.FC = () => {
     return () => clearTimeout(t);
   }, [notice]);
 
+  const drillTense =
+    practiceTense && tenses.includes(practiceTense) ? practiceTense : tenses[0];
+  const poolTenses = mode === "conj" ? [drillTense] : tenses;
+  const poolKey = poolTenses.join(",");
+
   // 能玩的等级排前面，"建设中"的排在最后
   const levels = useMemo(
     () =>
       LEVELS.map((l) => ({
         ...l,
-        playable: topicsFor(mode, l.id, tenses).length > 0,
+        playable: topicsFor(mode, l.id, poolTenses).length > 0,
       })).sort((a, b) => Number(b.playable) - Number(a.playable)),
-    [mode, tenses],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, poolKey],
   );
   // 切换模式后，原来选的等级可能没词了，自动落到第一个能玩的等级
   const activeLevel =
     levels.find((l) => l.id === level && l.playable)?.id ?? levels[0].id;
   const topics = useMemo(
-    () => topicsFor(mode, activeLevel, tenses),
-    [mode, activeLevel, tenses],
+    () => topicsFor(mode, activeLevel, poolTenses),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mode, activeLevel, poolKey],
   );
   const selectedTopic = topics.find((t) => t.id === topic) ?? topics[0] ?? null;
 
@@ -156,7 +165,7 @@ export const HomeScreen: React.FC = () => {
       difficulty,
       boardSize,
     };
-    const puzzle = generateForSettings(settings, { tenses, vosotros });
+    const puzzle = generateForSettings(settings, { tenses: poolTenses, vosotros });
     if (!puzzle) {
       setNotice("这个组合的单词还不够，换一个试试");
       return;
@@ -244,22 +253,62 @@ export const HomeScreen: React.FC = () => {
           {MODES.find((m) => m.id === mode)!.hint}
         </Text>
         {mode === "conj" && (
-          <Pressable
-            role="button"
-            aria-label="修改要练的时态"
-            onPress={() => setSettingsOpen(true)}
-            style={(s) => [
-              styles.tenseSummary,
-              s.pressed && styles.optionPressed,
-              webFocus(s),
-            ]}
-          >
-            <Text style={styles.tenseSummaryText}>
-              时态：{tenses.map((t) => TENSE_BY_ID[t].zh).join("、")}
-              {vosotros ? "" : "（不含 vosotros）"}
+          <>
+            <Pressable
+              role="button"
+              aria-label="按动词学：选一个动词，按时态逐个背下来"
+              onPress={() => router.push("/verbs")}
+              style={(s) => [
+                styles.learnCard,
+                s.pressed && styles.optionPressed,
+                webFocus(s),
+              ]}
+            >
+              <Text style={styles.learnTitle}>按动词学 ›</Text>
+              <Text style={styles.learnText}>
+                选一个动词：看变位表 → 填词尾 → 填整词 → 句子填空 → 专属填字
+              </Text>
+            </Pressable>
+            <Text role="heading" style={styles.practiceTitle}>
+              或者：按时态练（一个时态，多个动词）
             </Text>
-            <Text style={styles.tenseSummaryLink}>修改 ›</Text>
-          </Pressable>
+            <View
+              style={styles.tenseChips}
+              role="radiogroup"
+              aria-label="要练的时态"
+            >
+              {tenses.map((t) => (
+                <Pressable
+                  key={t}
+                  role="radio"
+                  aria-checked={drillTense === t}
+                  onPress={() => setPracticeTense(t)}
+                  style={(s) => [
+                    styles.tenseChip,
+                    drillTense === t && styles.optionSelected,
+                    webFocus(s),
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.tenseChipText,
+                      drillTense === t && styles.textSelected,
+                    ]}
+                  >
+                    {TENSE_BY_ID[t].zh}
+                  </Text>
+                </Pressable>
+              ))}
+              <Pressable
+                role="button"
+                aria-label="在设置里修改可选的时态"
+                onPress={() => setSettingsOpen(true)}
+                style={(s) => [styles.tenseChip, webFocus(s)]}
+              >
+                <Text style={styles.tenseSummaryLink}>设置 ›</Text>
+              </Pressable>
+            </View>
+          </>
         )}
 
         <SectionLabel zh="等级" es="NIVEL" />
@@ -503,6 +552,31 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   tenseSummaryText: { flex: 1, ...type.caption, color: colors.ink },
+  learnCard: {
+    marginTop: space.md,
+    padding: space.lg,
+    borderRadius: radius.lg,
+    backgroundColor: colors.primary,
+  },
+  learnTitle: { fontSize: 20, fontWeight: "800", color: colors.onPrimary },
+  learnText: { ...type.caption, color: colors.onPrimary, opacity: 0.9, marginTop: 4 },
+  practiceTitle: {
+    ...type.caption,
+    color: colors.inkMuted,
+    marginTop: space.lg,
+    marginBottom: space.sm,
+  },
+  tenseChips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  tenseChip: {
+    minHeight: 40,
+    paddingHorizontal: space.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    justifyContent: "center",
+  },
+  tenseChipText: { ...type.label, color: colors.ink },
   tenseSummaryLink: {
     ...type.caption,
     fontWeight: "700",

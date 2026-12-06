@@ -16,7 +16,9 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { Tense } from "@/conjugation/engine";
+import { useVerbProgressStore } from "@/store/verbProgressStore";
 import { useGameStore } from "@/store/gameStore";
 import { CrosswordCell, CrosswordWord, Word } from "@/types/game";
 import { Button, Dialog } from "@/components/Dialog";
@@ -36,21 +38,11 @@ import {
 } from "@/utils/wordState";
 import { announce } from "@/utils/announce";
 import { isSameLetter } from "@/utils/letters";
+import { LetterKeyboard } from "@/components/LetterKeyboard";
 import { reportWord } from "@/utils/feedback";
 
 type Direction = CrosswordWord["direction"];
 
-// 第一行是带重音的元音：重音也算对错，必须能直接输入
-const ACCENT_ROW = ["Á", "É", "Í", "Ó", "Ú", "Ü"];
-const KEY_ROWS = [ACCENT_ROW, ..."QWERTYUIOP ASDFGHJKLÑ ZXCVBNM".split(" ").map((r) => r.split(""))];
-const ACCENT_LABEL: Record<string, string> = {
-  Á: "带重音的 A",
-  É: "带重音的 E",
-  Í: "带重音的 I",
-  Ó: "带重音的 O",
-  Ú: "带重音的 U",
-  Ü: "带分音符的 U",
-};
 const WIDE_BREAKPOINT = 768;
 const BOARD_PAD = 6;
 const DIR_NAME: Record<Direction, string> = {
@@ -63,6 +55,10 @@ const formatTime = (seconds: number) =>
 
 export const GameScreen: React.FC = () => {
   const router = useRouter();
+  // 从"按动词学"的单元进来时带 unit=动词|时态：完成后标记单元的第 ⑤ 步，并回到单元页
+  const { unit } = useLocalSearchParams<{ unit?: string }>();
+  const [unitInf, unitTense] = unit ? String(unit).split("|") : [];
+  const completeUnitStep = useVerbProgressStore((s) => s.completeStep);
   const { width } = useWindowDimensions();
   const wide = width >= WIDE_BREAKPOINT;
   const {
@@ -361,8 +357,19 @@ export const GameScreen: React.FC = () => {
   const goHome = useCallback(() => {
     setConfirmExit(false);
     resetGame();
-    router.replace("/");
-  }, [resetGame, router]);
+    if (unitInf && router.canGoBack()) router.back();
+    else router.replace("/");
+  }, [resetGame, router, unitInf]);
+
+  // 单元的专属填字做完：记下第 ⑤ 步（单元完成）
+  const completed = !!session?.isCompleted;
+  useEffect(() => {
+    if (completed && unitInf && unitTense) {
+      completeUnitStep(unitInf, unitTense as Tense, 4, session?.mistakes ?? 0);
+    }
+    // 只在完成的那一刻记录
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [completed]);
 
   const userTyped = !!cells?.some((r) => r.some((c) => c.letter && !c.isFixed));
   const requestExit = () =>
@@ -405,9 +412,6 @@ export const GameScreen: React.FC = () => {
   cellSize = Math.max(20, cellSize);
 
   const keyboardWidth = Math.min(wide ? 560 : width, 560);
-  const keyGap = 6;
-  const keyWidth = Math.floor((keyboardWidth - space.sm * 2 - keyGap * 9) / 10);
-
   // ---------- 渲染 ----------
 
   if (!puzzle || !session || !cells) {
@@ -650,54 +654,7 @@ export const GameScreen: React.FC = () => {
   };
 
   const renderKeyboard = () => (
-    <View style={styles.keyboard} role="toolbar" aria-label="字母键盘">
-      {KEY_ROWS.map((row, i) => (
-        <View key={i} style={[styles.keyRow, { gap: keyGap }]}>
-          {row.map((letter) => (
-            <Pressable
-              key={letter}
-              role="button"
-              aria-label={
-                letter === "Ñ" ? "Ñ，eñe" : (ACCENT_LABEL[letter] ?? letter)
-              }
-              hitSlop={{ top: 3, bottom: 3, left: 3, right: 3 }}
-              onPress={() => handleLetter(letter)}
-              style={(s) => [
-                styles.key,
-                i === 0 && styles.accentKey,
-                { width: keyWidth },
-                s.pressed && styles.keyPressed,
-                webFocus(s),
-              ]}
-            >
-              <Text
-                maxFontSizeMultiplier={1.3}
-                style={[styles.keyText, latin(700)]}
-              >
-                {letter}
-              </Text>
-            </Pressable>
-          ))}
-          {i === KEY_ROWS.length - 1 && (
-            <Pressable
-              role="button"
-              aria-label="删除"
-              hitSlop={{ top: 3, bottom: 3, left: 3, right: 3 }}
-              onPress={handleDelete}
-              style={(s) => [
-                styles.key,
-                styles.deleteKey,
-                { width: Math.round(keyWidth * 1.5) + keyGap },
-                s.pressed && styles.keyPressed,
-                webFocus(s),
-              ]}
-            >
-              <Text style={styles.deleteText}>⌫</Text>
-            </Pressable>
-          )}
-        </View>
-      ))}
-    </View>
+    <LetterKeyboard width={keyboardWidth} onLetter={handleLetter} onDelete={handleDelete} />
   );
 
   const elapsed = session.endTime
@@ -822,8 +779,14 @@ export const GameScreen: React.FC = () => {
         onClose={goHome}
         footer={
           <>
-            <Button label="再来一局" variant="primary" onPress={playAgain} />
-            <Button label="返回主页" variant="secondary" onPress={goHome} />
+            {unitInf ? (
+              <Button label={`回到 ${unitInf}`} variant="primary" onPress={goHome} />
+            ) : (
+              <>
+                <Button label="再来一局" variant="primary" onPress={playAgain} />
+                <Button label="返回主页" variant="secondary" onPress={goHome} />
+              </>
+            )}
           </>
         }
       >
@@ -1029,28 +992,6 @@ const styles = StyleSheet.create({
   hintPressed: { backgroundColor: colors.primarySoft },
   hintText: { fontSize: 15, fontWeight: "700", color: colors.primary },
 
-  keyboard: { alignItems: "center", paddingHorizontal: space.sm, gap: 8 },
-  keyRow: { flexDirection: "row" },
-  key: {
-    height: 46,
-    borderRadius: 8,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderBottomWidth: 3,
-    borderBottomColor: colors.borderStrong,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  keyPressed: {
-    backgroundColor: colors.primarySoft,
-    borderBottomWidth: 1,
-    transform: [{ translateY: 2 }],
-  },
-  keyText: { fontSize: 20, color: colors.ink },
-  accentKey: { backgroundColor: colors.warningSoft, height: 40 },
-  deleteKey: { backgroundColor: "#E9DCC7" },
-  deleteText: { fontSize: 20, color: colors.ink },
 
   sidePanel: { width: 320, flexGrow: 0 },
   sidePanelContent: { paddingVertical: space.lg },
